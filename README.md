@@ -98,6 +98,16 @@ Pi 还可以通过 `defaultTools: ["+grep", "+find", "+ls"]` 启用内置的 gre
 
 说明：cacheRead 降约 74%（提示词瘦身直接效果）；任务/渗透略快。“写代码”那题变慢，是因为新协议里“先自测/核实再交付”的纪律让 Pi 主动写并跑了一组自测（其中一次断言失败后修正），最终仍是 8/8——这是有意的质量取舍，可用 `"systemSection": false` 关闭协议段，或改小 `budget`。
 
+**6 项全能竞赛（Pi vs Hermes，2026-12-21，详见 [`benchmark/contest-2026-12-21.md`](benchmark/contest-2026-12-21.md)）**：同一 prompt 同时开跑，覆盖 web 渗透 / crypto / misc / reverse / pwn / 编程 6 个方向，限时 25 分钟：
+
+| | Pi (pi-turbo) | Hermes (hermes-turbo) |
+|---|---|---|
+| 总耗时 | **230.3s** | 534.6s |
+| 完成项 | **9/9 项**（Natas 4/4、CTF 4/4、jsonpatch 16/16） | 8/9 项（Natas 4/4、CTF 3/4、jsonpatch 16/16） |
+| API 调用 / 工具调用 | **15 / 22** | 28 / 47 |
+| 输出 tokens | 30,132 | 34,584 |
+| 提示词总输入（input+cacheRead） | **491,791** | 1,429,106 |
+
 ---
 
 ## 安装
