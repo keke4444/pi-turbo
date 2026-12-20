@@ -110,6 +110,19 @@ Pi 还可以通过 `defaultTools: ["+grep", "+find", "+ls"]` 启用内置的 gre
 | 输出 tokens | 30,132 | 34,584 |
 | 提示词总输入（input+cacheRead） | **491,791** | 1,429,106 |
 
+**Codex CLI vs Pi CLI（同一 `opencode-go` API，2026-12-21，详见 [`benchmark/codex-vs-pi-2026-12-21.md`](benchmark/codex-vs-pi-2026-12-21.md)）**：全新 4 项任务（数据分析 / RSA 共享素数 / PNG+ZIP+XOR 隐写 / `exprcalc.py` 20 项隐藏测试），双开同时跑：
+
+| | Pi (pi-turbo) | Codex CLI（原配置） |
+|---|---|---|
+| 总耗时 | **35.7s** | 183.9s |
+| 得分 | **27/27**（含编程 20/20） | **27/27**（含编程 20/20） |
+| 工具调用 / 轮次 | **6 次（1 轮并行发出 6 个 bash） / 7 轮** | 13 次（逐条串行）/ 约 14 轮 |
+| 输出 tokens | **3,841** | 12,462（含 reasoning 4,388） |
+| 提示词 tokens | **134,836**（非缓存 17,332 + cacheRead 117,504） | 315,819（cached 278,144） |
+| 极简 prompt 首轮输入 | **15,846** | 17,557–17,622 |
+
+结论：两边正确率打平，Pi 用时约为 Codex 的 1/5.1，提示词/输出 tokens 约为 Codex 的 1/2.3、1/3.2；差异主要来自 Pi 的并行批处理（Codex 每轮一条命令串行）和更小的系统提示。
+
 ---
 
 ## 安装
@@ -154,6 +167,8 @@ pi-turbo/
 ├── benchmark/measure_prompt.py       # 系统提示词分段测量
 ├── benchmark/analyze_pi.py           # Pi 会话统计
 ├── benchmark/contest-2026-12-21.md   # 6 项全能竞赛：Pi vs Hermes
+├── benchmark/codex-vs-pi-2026-12-21.md # 4 项全能对比：Pi vs Codex CLI
+├── benchmark/analyze_codex.py        # codex exec --json 事件流统计
 ├── docs/hermes-execution-port.md     # 从 Hermes 移植的执行纪律对照
 ├── docs/workbench-extraction.md      # 从 keeygeen-workbench 提取的验证/知识纪律对照
 ├── LICENSE
