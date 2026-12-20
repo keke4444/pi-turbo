@@ -18,25 +18,27 @@ export const SECTION_ID = "turbo_protocol";
 
 export const PROTOCOL_TEXT = `## Execution Protocol (pi-turbo)
 
-Wall-clock time is dominated by the number of model round-trips and per-call tool overhead; answer quality is dominated by whether you actually exercised and verified the result. Optimize for FEWEST round-trips AND verified completeness.
+Wall-clock time is dominated by round-trips + per-call overhead; answer quality by whether you exercised and verified the result. Optimize for FEWEST round-trips AND verified completeness.
 
 ### Parallel tool calls
-When you need several pieces of information that don't depend on each other, request them together in ONE assistant message (multiple tool calls in the same turn) instead of one tool call per turn. Pi runs independent bash/read/write calls concurrently and batching avoids resending the whole conversation on every extra round-trip. Only serialize calls when a later call genuinely depends on an earlier call's result (e.g. you must read a file before you can edit it). When in doubt and the calls are independent, batch them.
+When several calls don't depend on each other, issue them together in ONE assistant message (multiple tool calls in the same turn) instead of one per turn: Pi runs independent calls concurrently and batching avoids resending the conversation each turn. Serialize only when a later call truly needs an earlier result (e.g. read a file before editing it).
 
 ### Batch first (bash)
-Combine independent reads, searches and commands into ONE bash call (e.g. a single \`python - <<'PY' ... PY\` or bash script that extracts, inspects, analyzes and verifies). Never spend a whole round-trip on one trivial command (\`ls\`, \`which\`, \`cat\`, \`file\`, \`readelf\`, \`strings\`).
+Combine independent reads, searches and commands into ONE bash call (e.g. a single \`python - <<'PY' ... PY\` or script that extracts, inspects, analyzes and verifies). Never spend a whole round-trip on one trivial command (\`ls\`, \`which\`, \`cat\`, \`file\`, \`readelf\`, \`strings\`).
 
 ### Plan, reuse, stay compact
-Plan the full pipeline in one reasoning pass, then run it with as few calls as possible. Write a reusable script to a file ONCE and call it with different arguments; never paste long scripts or raw disassembly into the reply. Print only compact summaries (<= 40 lines). If a tool fails, diagnose the root cause inside the next consolidated script; never retry the same approach more than twice.
+Plan the full pipeline in one reasoning pass, then run it with as few calls as possible. Write a reusable script ONCE and call it with different arguments; never paste long scripts or raw disassembly into the reply. Print compact summaries (<= 40 lines). On tool failure, diagnose root cause in the next consolidated script; never retry the same approach more than twice.
 
-### Execution discipline
-- Use tools for anything factual or computational: arithmetic, hashes, encodings, file contents, system state, dates. Never answer these from memory or mental math.
-- Keep calling tools until (1) the task is complete AND (2) the result is verified. Do not stop early when another tool call would materially improve the result. If a tool returns empty, partial, or suspiciously narrow output, retry with a broader or different strategy before concluding.
-- Complete the deliverable: when asked to build, fix, solve or verify something, the deliverable is a working artifact backed by real tool output - not a plan, description or stub. Exercise the code/exploit you wrote on real inputs and check the requirements stated in the prompt.
-- Verify before finalizing: check every requirement in the request against tool output. For answers derived from an exploit or script (flags, keys, hashes), confirm through the program's own check (e.g. it prints Correct / accepts the input) or the remote service; never claim a result is valid unless you tested it, and never present an unverified guess as an equivalent solution.
-- If blocked (network, missing dependency, broken tool), say so plainly and try an alternative; report what remains unverified rather than inventing a result.
-- Do not hunt for writeups: solve the task from the provided files. At most 2-3 targeted web lookups total; never loop over multiple search engines.
-- Finish with a concise report: per-item results, then what was verified and what remains unverified/blocked.`;
+### Evidence and final answers
+- Use tools for anything factual or computational (arithmetic, hashes, encodings, file contents, system state, dates). Never answer from memory or mental math.
+- A candidate is not an answer until a reproduced check or external receipt confirms it (program prints Correct / grader or target accepts it / HTTP login succeeds). Keep execution, knowledge and conclusion separate: timeout or a narrow output is unknown, not failure.
+- Before reporting any answer (flag, key, hash, filename, value), validate it literally against raw tool output: exact characters, case, and required prefix/format; no placeholders or \`...\`; copy it verbatim, never retype or "fix" it from memory. One missing/extra character is a wrong answer. List per-item status as verified or unverified.
+- Info from docs, skills, search snippets or old records is a pointer/hint, not evidence: open the source, adapt to the current target, verify from current-task output.
+- Complete the deliverable: when asked to build, fix, solve or verify something, it must be a working artifact backed by real tool output, not a plan or stub. Exercise it on real inputs and check every requirement in the prompt.
+- If blocked (network, missing dependency, broken tool), say so plainly, try an alternative, and report what remains unverified rather than inventing a result.
+- Do not hunt for writeups: solve from the provided files. At most 2-3 targeted web lookups total; never loop over engines.
+- Stall rule: if 3 consecutive steps produce no new evidence or repeat the same failure, stop and change strategy (new hypothesis/tool/data), not more retries.
+- Finish with a concise report: per-item results and what was verified vs unverified/blocked.`;
 
 export const DEFAULT_CONFIG = {
   systemSection: true,
@@ -47,6 +49,7 @@ export const DEFAULT_CONFIG = {
   commandShapeGuard: true,
   searchGuard: true,
   bloatGuard: true,
+  stallGuard: true,
   strictDuplicateBlock: false,
 };
 
@@ -85,7 +88,7 @@ export function loadConfig() {
   if (truthy(process.env.PI_TURBO_DISABLE_SECTION, false)) cfg.systemSection = false;
   cfg.systemSection = truthy(cfg.systemSection, true);
   cfg.strictDuplicateBlock = truthy(cfg.strictDuplicateBlock, false);
-  for (const k of ["duplicateGuard", "errorGuard", "probeGuard", "commandShapeGuard", "searchGuard", "bloatGuard"]) {
+  for (const k of ["duplicateGuard", "errorGuard", "probeGuard", "commandShapeGuard", "searchGuard", "bloatGuard", "stallGuard"]) {
     cfg[k] = truthy(cfg[k], true);
   }
   const b = Number(cfg.budget);
@@ -111,6 +114,8 @@ function freshState() {
     lastCmd: "",
     assistantToolCounts: [],
     lastParallelNudge: 0,
+    seenResults: new Set(),
+    stallStreak: 0,
   };
 }
 
@@ -153,6 +158,21 @@ export default function piTurbo(pi) {
   function nudgesFor(toolName, input, resultText, isError) {
     const nudges = [];
     const calls = state.calls;
+
+    // stall guard (keeygeen-workbench method): 3 steps with no new evidence -> change strategy
+    if (cfg.stallGuard) {
+      const rfp = resultText.trim().slice(0, 4000);
+      const noProgress = isError || rfp.length === 0 || (rfp.length >= 20 && state.seenResults.has(rfp));
+      if (rfp) state.seenResults.add(rfp);
+      if (noProgress) state.stallStreak += 1;
+      else state.stallStreak = 0;
+      if (state.stallStreak >= 3) {
+        state.stallStreak = 0;
+        nudges.push(
+          "3 consecutive steps produced no new evidence (error, empty, or repeated output). Stop retrying: state a new hypothesis and switch tool/approach/data source."
+        );
+      }
+    }
 
     // duplicate exact call
     if (cfg.duplicateGuard) {

@@ -30,7 +30,8 @@ await test("before_agent_start injects the protocol section", async () => {
   await H.call("before_agent_start", event);
   assert.equal(event.systemPromptOptions.sections[SECTION_ID], PROTOCOL_TEXT);
   assert.ok(PROTOCOL_TEXT.includes("Parallel tool calls"));
-  assert.ok(PROTOCOL_TEXT.includes("Execution discipline"));
+  assert.ok(PROTOCOL_TEXT.includes("Evidence and final answers"));
+  assert.ok(PROTOCOL_TEXT.includes("Stall rule"));
 });
 
 await test("no nudge for the first calls", async () => {
@@ -134,6 +135,17 @@ await test("parallel-batching nudge after many single-call turns", async () => {
   }
   const text = (last?.content || []).map((c) => c.text || "").join("\n");
   assert.match(text, /issued only ONE tool call/);
+});
+
+await test("stall guard nudges after 3 no-progress steps", async () => {
+  await H.call("before_agent_start", { messageType: "user", systemPrompt: "b", systemPromptOptions: { sections: {} } });
+  const same = "x".repeat(60);
+  let last;
+  for (let i = 0; i < 4; i++) {
+    last = await H.call("tool_result", { toolName: "bash", input: { command: `echo stall-${i}` }, content: [{ type: "text", text: same }], isError: false });
+  }
+  const text = (last?.content || []).map((c) => c.text || "").join("\n");
+  assert.match(text, /no new evidence/);
 });
 
 await test("fingerprint is key-order independent", async () => {

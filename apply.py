@@ -49,6 +49,8 @@ CORE_SKILLS = [
     "api-sec", "jwt-oauth-token-attacks", "linux-privilege-escalation",
     "binary-protection-bypass", "stack-overflow-and-rop", "rsa-attack-techniques",
     "steganography-techniques", "traffic-analysis-pcap", "symbolic-execution-tools",
+    # shared/ (extracted from keeygeen-workbench)
+    "verification-ledger", "knowledge-retrieval",
 ]
 
 DEFAULT_EXT_CONFIG = {
@@ -60,6 +62,7 @@ DEFAULT_EXT_CONFIG = {
     "commandShapeGuard": True,
     "searchGuard": True,
     "bloatGuard": True,
+    "stallGuard": True,
     "strictDuplicateBlock": False,
 }
 
@@ -206,7 +209,14 @@ def apply(args) -> int:
             save_json(cfg_path, DEFAULT_EXT_CONFIG)
             info(f"config written: {cfg_path}")
     else:
-        info(f"config exists: {cfg_path}")
+        cfg = load_json(cfg_path, {})
+        missing = {k: v for k, v in DEFAULT_EXT_CONFIG.items() if k not in cfg}
+        if missing and not args.dry_run:
+            cfg.update(missing)
+            save_json(cfg_path, cfg)
+            info(f"config updated with new defaults: {', '.join(missing)}")
+        else:
+            info(f"config exists: {cfg_path}")
 
     # 3) skills diet
     settings_path = agent / "settings.json"

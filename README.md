@@ -2,7 +2,7 @@
 
 **让 Pi coding agent 更快、更省 token、交付更可靠——不换模型、不换 API。**
 
-pi-turbo 是基于实测诊断做出的 Pi 优化包：精简 Pi 每次请求都携带的巨型系统提示词 + 一个 Pi 原生扩展（执行协议 + 工具结果提示），并把 Hermes Agent 中经过验证的执行纪律移植到了 Pi。
+pi-turbo 是基于实测诊断做出的 Pi 优化包：精简 Pi 每次请求都携带的巨型系统提示词 + 一个 Pi 原生扩展（执行协议 + 工具结果提示），并把 Hermes Agent 中经过验证的执行纪律，以及 keeygeen-workbench 里的验证账本 / 指针优先检索 / 停滞换策略方法移植到了 Pi。
 
 ---
 
@@ -28,9 +28,9 @@ pi-turbo 是基于实测诊断做出的 Pi 优化包：精简 Pi 每次请求都
 
 ### 1. 技能索引瘦身（`apply.py`）
 
-- 扫描 `settings.json` 里 `skills` 配置的根目录（扫描 426 个 SKILL.md），按 frontmatter 的 `name` 选出 **31 个核心 skill**（ctf 核心 + reverse 核心 + hack-skills 常用题类）；
+- 扫描 `settings.json` 里 `skills` 配置的根目录（扫描 426 个 SKILL.md），按 frontmatter 的 `name` 选出 **33 个核心 skill**（ctf 核心 + reverse 核心 + hack-skills 常用题类 + 从 keeygeen-workbench 提取的 `verification-ledger`、`knowledge-retrieval`）；
 - 在 `<agent-dir>/skills-curated/` 里用目录 junction / symlink 链接它们（不复制、不占空间），把 `settings.json` 的 `skills` 指向这个目录（备份原 `settings.json`）；
-- 系统提示词 `skills` 段：**197,298 → 14,257 字符**；加上协议段后总系统提示词 **236,810 → 56,906 字符（约 59.2k → 14.2k tokens，−76%）**，cacheRead 实测下降 ~74%。
+- 系统提示词 `skills` 段：**197,298 → 15,106 字符**；加上协议段后总系统提示词 **236,810 → 57,683 字符（约 59.2k → 14.4k tokens，−75.6%）**，cacheRead 实测下降 ~74%。
 
 可用 `--skills-mode none`（彻底关闭技能）、`--skills-mode keep`（不动技能列表）、`--uninstall` 恢复。
 
@@ -38,18 +38,19 @@ pi-turbo 是基于实测诊断做出的 Pi 优化包：精简 Pi 每次请求都
 
 Pi 原生 TypeScript/JavaScript 扩展（放 `~/.pi/agent/extensions/pi-turbo/index.js`，自动加载，print/JSON/RPC/TUI 都生效）：
 
-**`before_agent_start`**：向系统提示词注入 `turbo_protocol` 段（约 3.1KB / 780 tokens），包含：
+**`before_agent_start`**：向系统提示词注入 `turbo_protocol` 段（约 3.1KB / 770 tokens），包含：
 
 - **Parallel tool calls**（移植自 Hermes `PARALLEL_TOOL_CALL_GUIDANCE`）：独立调用放进同一条 assistant 消息，Pi 并发执行，避免每轮重发整个会话；
 - **Batch first (bash)**：合并独立命令成一条 heredoc/脚本；
 - **Plan, reuse, stay compact**：脚本写一次复用、输出 ≤40 行、失败两次换思路；
-- **Execution discipline**（移植/精简自 Hermes `TASK_COMPLETION_GUIDANCE` + `OPENAI_MODEL_EXECUTION_GUIDANCE`）：
+- **Evidence and final answers**（Hermes `TASK_COMPLETION_GUIDANCE` / `OPENAI_MODEL_EXECUTION_GUIDANCE` + keeygeen-workbench `KNOWLEDGE_METHODS.md` / `verification-ledger`）：
   - 计算/哈希/编码/文件内容/系统状态必须用工具，不靠记忆；
-  - 调工具直到“完成且已验证”，空结果/异常结果要换策略重试；
+  - 候选答案 ≠ 答案：必须有程序自检（打印 Correct）、评测器/目标接受或 HTTP 登录成功等外部回执才算 verified；区分执行（完成/失败/超时）、知识、结论三层，超时只是未知不是失败；
+  - **逐字符校验**：报告任何答案（flag、key、hash、文件名、值）前对照原始工具输出核对字符、大小写、必需前缀/格式，禁止凭记忆重打或“顺手修正”，少/多一个字符即错误；分项标注 verified / unverified；
+  - 文档、skill、搜索摘要、旧记录只是指针/提示而非证据：打开原文件、按当前目标适配、用当前任务的输出验证；
   - 交付物必须是真实工具输出支撑的产物，不是计划或 stub；写完代码要真实运行并检查 prompt 里的要求；
-  - 结论前逐条核对需求；exploit/脚本得到的 flag/密钥要通过程序自检（打印 Correct）或远端服务确认，**没验证过不能声称有效**，更不能把未验证猜测说成等价解；
-  - 被阻塞时如实说明并尝试替代方案，不编造结果；
-  - 不搜 writeup 循环：最多 2–3 次定向查询；
+  - **Stall rule**：连续 3 步没有新证据或重复同一失败 → 停手换策略（新假设/工具/数据），不是继续重试；
+  - 被阻塞时如实说明并尝试替代方案，不编造结果；最多 2–3 次定向 web 查询，不搜 writeup 循环；
   - 最终回复简洁：分项结果 + 已验证/未验证说明。
 
 **`tool_result`**（附加在工具结果末尾的小提示，每条约 30–60 tokens）：
@@ -64,11 +65,12 @@ Pi 原生 TypeScript/JavaScript 扩展（放 `~/.pi/agent/extensions/pi-turbo/in
 | 含百度/bing/ddg/google/grep.app 等的搜索命令达到 4 次、之后每 4 次 | 停止搜 writeup，直接用提供的文件解题 |
 | 上一轮 assistant 输出 ≥1500 tokens | 输出膨胀警告（约 xx 秒生成），保持精简 |
 | ≥5 个含工具调用的轮次里 ≥70% 只有 1 个工具调用（且累计 ≥8 次调用，此后每 8 次提醒） | 并行批处理提醒：独立步骤放进同一条消息 |
+| 连续 3 步无新证据（报错 / 空输出 / 重复的长输出） | 停手换策略：提出新假设并换工具/方法/数据源（移植自 workbench §8） |
 | `strictDuplicateBlock: true`（可选，`tool_call` 事件） | 直接拦截完全重复的工具调用 |
 
 **`message_end`**：记录 assistant 每轮 `usage.output` 与 `content` 中 toolCall 数量（供上面两个守卫使用）。
 
-配置：`<agent-dir>/pi-turbo.json`（`systemSection`、`budget`、`duplicateGuard`、`errorGuard`、`probeGuard`、`commandShapeGuard`、`searchGuard`、`bloatGuard`、`strictDuplicateBlock`），环境变量 `PI_TURBO_BUDGET`、`PI_TURBO_STRICT=1`、`PI_TURBO_DISABLE_SECTION=1`、`PI_TURBO_CONFIG` 可覆盖。
+配置：`<agent-dir>/pi-turbo.json`（`systemSection`、`budget`、`duplicateGuard`、`errorGuard`、`probeGuard`、`commandShapeGuard`、`searchGuard`、`bloatGuard`、`stallGuard`、`strictDuplicateBlock`；重复运行 `apply.py` 会自动补上新增的默认键），环境变量 `PI_TURBO_BUDGET`、`PI_TURBO_STRICT=1`、`PI_TURBO_DISABLE_SECTION=1`、`PI_TURBO_CONFIG` 可覆盖。
 
 ### 3. 可选的 built-in 搜索工具（未默认开启）
 
@@ -80,13 +82,13 @@ Pi 还可以通过 `defaultTools: ["+grep", "+find", "+ls"]` 启用内置的 gre
 
 **系统提示词**（`python benchmark/measure_prompt.py`）：
 
-| 段落 | 优化前 | 优化后（v0.2 协议） |
+| 段落 | 优化前 | 优化后（v0.3 协议） |
 |---|---|---|
-| skills | 197,298 | **14,257** |
+| skills | 197,298 | **15,106** |
 | purge_core | 36,655 | 36,655 |
-| turbo_protocol | — | 3,149 |
+| turbo_protocol | — | 3,077 |
 | 其他 | 2,857 | 2,845 |
-| **合计** | **236,810（~59.2k tokens）** | **56,906（~14.2k tokens）** |
+| **合计** | **236,810（~59.2k tokens）** | **57,683（~14.4k tokens）** |
 
 **同一套 3 项基准（Pi 单跑，与优化前同 prompt）**：
 
@@ -126,7 +128,7 @@ python apply.py               # 应用（默认 skills-mode=core）
 | 参数 | 作用 |
 |---|---|
 | `--dry-run` | 只打印计划 |
-| `--skills-mode core\|none\|keep` | core=31 个精选技能（默认）；none=禁用技能；keep=不改技能配置 |
+| `--skills-mode core\|none\|keep` | core=33 个精选技能（默认）；none=禁用技能；keep=不改技能配置 |
 | `--agent-dir PATH` | 指定 Pi agent 目录（默认 `%PI_CODING_AGENT_DIR%` 或 `~/.pi/agent`） |
 | `--uninstall` | 移除扩展、恢复 `settings.json` 备份、删除 curated 目录和配置 |
 
@@ -135,7 +137,7 @@ python apply.py               # 应用（默认 skills-mode=core）
 ### 验证
 
 ```bash
-node tests/extension.test.mjs                 # 12 个扩展单测
+node tests/extension.test.mjs                 # 13 个扩展单测
 python benchmark/measure_prompt.py             # 跑一个极短 prompt 并统计系统提示词各段大小
 python benchmark/analyze_pi.py --jsonl <session.jsonl>   # 统计一次 Pi 会话
 ```
@@ -148,10 +150,12 @@ python benchmark/analyze_pi.py --jsonl <session.jsonl>   # 统计一次 Pi 会�
 pi-turbo/
 ├── apply.py                          # 安装/卸载（stdlib only）
 ├── extension/pi-turbo/index.js       # Pi 扩展：执行协议 + 工具结果 nudges
-├── tests/extension.test.mjs          # node 单测（12 个）
+├── tests/extension.test.mjs          # node 单测（13 个）
 ├── benchmark/measure_prompt.py       # 系统提示词分段测量
 ├── benchmark/analyze_pi.py           # Pi 会话统计
+├── benchmark/contest-2026-12-21.md   # 6 项全能竞赛：Pi vs Hermes
 ├── docs/hermes-execution-port.md     # 从 Hermes 移植的执行纪律对照
+├── docs/workbench-extraction.md      # 从 keeygeen-workbench 提取的验证/知识纪律对照
 ├── LICENSE
 └── README.md
 ```
