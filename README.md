@@ -127,6 +127,18 @@ Pi 还可以通过 `defaultTools: ["+grep", "+find", "+ls"]` 启用内置的 gre
 
 **Codex after（`python apply_codex.py` 应用 codex-turbo 后同任务重跑）**：27/27 仍全对；总耗时 183.9s → **140.6s（−23.5%）**；命令 13 → 11 次；输入 tokens 315,819 → 300,104（cached 91.0%）；极简 prompt 首轮输入 17,557 → **12,636（−28%，已小于 Pi 的 15,846）**。仍慢于 Pi（35.7s）的原因是 Codex 依旧逐条发命令（未触发同轮并行）且 reasoning 输出更多。
 
+**高难度 CTF PK（45 分钟，方向不同，详见 [`benchmark/ctf-pk-2026-12-21.md`](benchmark/ctf-pk-2026-12-21.md)）**：Pi 做 crypto 方向（Weil 配对 d5 / RSA_revenge d4 / 四元数共轭 d3），Codex 做 reverse 方向（CrackMe d4 / Dancing Keys d4 / Not Symmetric d5），平台提交验旗：
+
+| | Pi (pi-turbo) | Codex CLI (codex-turbo) |
+|---|---|---|
+| 解出 | **3/3** | **3/3** |
+| 平台实得分 | 676 | **703**（+4.0%） |
+| 总耗时 | **78.9s**（三题均在 ~61s 内解出） | 1287.4s（21.5 分钟） |
+| 工具/命令 | **10 次 bash（2 轮，其中一轮 10 个并行）** | 58 条 PowerShell（逐条串行） |
+| 输出 tokens / 提示词 tokens | **8,642 / 273,162** | 85,430 / 6,386,007（cached 98.5%） |
+
+结论：解出数量打平；**速度 Pi 16.3× 领先**；**分数 Codex 因题目池分值略高领先 27 分（4%）**，两边难度对齐。
+
 ---
 
 ## 安装
@@ -175,6 +187,7 @@ pi-turbo/
 ├── benchmark/analyze_pi.py           # Pi 会话统计
 ├── benchmark/contest-2026-12-21.md   # 6 项全能竞赛：Pi vs Hermes
 ├── benchmark/codex-vs-pi-2026-12-21.md # 4 项全能对比：Pi vs Codex CLI
+├── benchmark/ctf-pk-2026-12-21.md    # 高难度 CTF PK（45 分钟，方向不同）
 ├── benchmark/analyze_codex.py        # codex exec --json 事件流统计
 ├── docs/hermes-execution-port.md     # 从 Hermes 移植的执行纪律对照
 ├── docs/workbench-extraction.md      # 从 keeygeen-workbench 提取的验证/知识纪律对照
