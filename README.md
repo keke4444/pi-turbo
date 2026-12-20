@@ -1,8 +1,10 @@
-# pi-turbo
+# pi-turbo（含 codex-turbo）
 
-**让 Pi coding agent 更快、更省 token、交付更可靠——不换模型、不换 API。**
+**让 Pi / Codex CLI 更快、更省 token、交付更可靠——不换模型、不换 API。**
 
 pi-turbo 是基于实测诊断做出的 Pi 优化包：精简 Pi 每次请求都携带的巨型系统提示词 + 一个 Pi 原生扩展（执行协议 + 工具结果提示），并把 Hermes Agent 中经过验证的执行纪律，以及 keeygeen-workbench 里的验证账本 / 指针优先检索 / 停滞换策略方法移植到了 Pi。
+
+同一套执行协议也已做成 **codex-turbo**（`apply_codex.py` + `codex/protocol.md`）：给 Codex CLI 注入并行/批处理、验证纪律、停滞换策略，并精简 `AGENTS.md` 与 MCP/插件工具定义——Codex 极简 prompt 首轮输入从 17,557 降到 **12,636 tokens（−28%）**，4 项基准耗时 183.9s → **140.6s**。详见 [docs/codex-optimization.md](docs/codex-optimization.md)。
 
 ---
 
@@ -123,6 +125,8 @@ Pi 还可以通过 `defaultTools: ["+grep", "+find", "+ls"]` 启用内置的 gre
 
 结论：两边正确率打平，Pi 用时约为 Codex 的 1/5.1，提示词/输出 tokens 约为 Codex 的 1/2.3、1/3.2；差异主要来自 Pi 的并行批处理（Codex 每轮一条命令串行）和更小的系统提示。
 
+**Codex after（`python apply_codex.py` 应用 codex-turbo 后同任务重跑）**：27/27 仍全对；总耗时 183.9s → **140.6s（−23.5%）**；命令 13 → 11 次；输入 tokens 315,819 → 300,104（cached 91.0%）；极简 prompt 首轮输入 17,557 → **12,636（−28%，已小于 Pi 的 15,846）**。仍慢于 Pi（35.7s）的原因是 Codex 依旧逐条发命令（未触发同轮并行）且 reasoning 输出更多。
+
 ---
 
 ## 安装
@@ -161,9 +165,12 @@ python benchmark/analyze_pi.py --jsonl <session.jsonl>   # 统计一次 Pi 会�
 
 ```
 pi-turbo/
-├── apply.py                          # 安装/卸载（stdlib only）
+├── apply.py                          # Pi 安装/卸载（stdlib only）
 ├── extension/pi-turbo/index.js       # Pi 扩展：执行协议 + 工具结果 nudges
-├── tests/extension.test.mjs          # node 单测（13 个）
+├── apply_codex.py                    # Codex CLI 安装/卸载（协议注入 + 精简 AGENTS.md/MCP）
+├── codex/protocol.md                 # codex-turbo 执行协议正文
+├── tests/extension.test.mjs          # Pi 扩展 node 单测（13 个）
+├── tests/test_apply_codex.py         # codex-turbo 安装脚本测试（28 项检查）
 ├── benchmark/measure_prompt.py       # 系统提示词分段测量
 ├── benchmark/analyze_pi.py           # Pi 会话统计
 ├── benchmark/contest-2026-12-21.md   # 6 项全能竞赛：Pi vs Hermes
@@ -171,6 +178,7 @@ pi-turbo/
 ├── benchmark/analyze_codex.py        # codex exec --json 事件流统计
 ├── docs/hermes-execution-port.md     # 从 Hermes 移植的执行纪律对照
 ├── docs/workbench-extraction.md      # 从 keeygeen-workbench 提取的验证/知识纪律对照
+├── docs/codex-optimization.md        # codex-turbo：Codex CLI 优化说明与实测
 ├── LICENSE
 └── README.md
 ```

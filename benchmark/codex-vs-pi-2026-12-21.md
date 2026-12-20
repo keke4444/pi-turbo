@@ -52,6 +52,24 @@ Pi 运行参数：`node cli.js -p --session-dir <dir> --provider ocgo --model de
 4. **系统提示体积**：极简任务下 Codex 首次输入 17.6k tokens（含 29KB `purge-instructions.md`、8.6KB `AGENTS.md`、多个 MCP server 工具定义）；Pi（pi-turbo 后）约 15.8k tokens，已比 Codex 小。
 5. **行为差异**：Codex 每轮只发一条命令、单线程推进；Pi 在 `turbo_protocol` 的并行/批处理提示下首轮就并发 6 个调用。若给 Codex 也加同款执行协议、并精简其提示/MCP，差距预计能明显缩小（尚未做）。
 
+## Codex after（应用 codex-turbo 后，同一 4 项任务重跑）
+
+改动（`python apply_codex.py`）：注入同一套执行协议（`codex/protocol.md` → `codex-turbo-instructions.md`）、
+去掉 `AGENTS.md` 里 8.6KB 的 purge-orchestration 托管块、移除 13 个 `mcp_servers/plugins/marketplaces` 表。
+
+| 指标 | Codex 原配置 | Codex + codex-turbo | Pi（同一轮重跑） |
+|---|---|---|---|
+| 总耗时 | 183.9s | **140.6s（−23.5%）** | **35.7s** |
+| 得分 | 27/27 | 27/27 | 27/27 |
+| 命令/工具调用 | 13 | **11** | 8（含 2 轮并行） |
+| 输出 tokens | 12,462 | 19,403（reasoning 10,439） | 3,817 |
+| 输入 tokens | 315,819（cached 88.1%） | **300,104（cached 91.0%）** | 17,707 + cacheRead 123,648 = 141,355 |
+| 极简 prompt 首轮输入 | 17,557–17,622 | **12,636（−28%）** | 15,846 |
+
+结论：精简 instructions/MCP 让 Codex 首轮提示从 17.6k 降到 **12.6k tokens**（比 Pi 还小），任务耗时缩短约 23%；
+但 4 项任务仍明显慢于 Pi，因为 Codex 仍然逐条发命令（11 轮命令串行，没出现同轮并行），且 reasoning 输出更多。
+提示词瘦身已到位，下一步差距主要在运行时是否支持/触发同轮多工具调用。
+
 ## 复现材料
 
 - 任务与运行目录：`D:\Wd\codex_vs_pi\`（`task\`、`prompt.txt`、`result.json`、`pi_sessions\`、`codex_events.jsonl`）
