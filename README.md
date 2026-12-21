@@ -1,10 +1,15 @@
 # pi-turbo（含 codex-turbo）
 
-**让 Pi / Codex CLI 更快、更省 token、交付更可靠——不换模型、不换 API。**
+**keeygeen-workbench 的 agent 底层加速层：让核心的方法/编排/技能在 Pi 与 Codex CLI 上跑得更快、更省 token、更稳，不换模型、不换 API。**
 
-pi-turbo 是基于实测诊断做出的 Pi 优化包：精简 Pi 每次请求都携带的巨型系统提示词 + 一个 Pi 原生扩展（执行协议 + 工具结果提示），并把 Hermes Agent 中经过验证的执行纪律，以及 keeygeen-workbench 里的验证账本 / 指针优先检索 / 停滞换策略方法移植到了 Pi。
+> 核心项目是 [keeygeen-workbench](https://github.com/keke4444/keeygeen-workbench)（方法、规则、编排任务板、技能库、证据契约）。
+> 本仓库只做 **agent 运行时底层** 的提升，**不替换、不裁剪 workbench 的核心组件**：Pi 的 `<purge_core>` 规则段、workbench 技能与 `purge`/`purge-orchestration` MCP、Codex 的 `purge-instructions.md` 全文与 `AGENTS.md` 编排块均保留。
+> 分层关系与兼容边界见 [docs/architecture.md](docs/architecture.md)。
 
-同一套执行协议也已做成 **codex-turbo**（`apply_codex.py` + `codex/protocol.md`）：给 Codex CLI 注入并行/批处理、验证纪律、停滞换策略，并精简 `AGENTS.md` 与 MCP/插件工具定义——Codex 极简 prompt 首轮输入从 17,557 降到 **12,636 tokens（−28%）**，4 项基准耗时 183.9s → **140.6s**。详见 [docs/codex-optimization.md](docs/codex-optimization.md)。
+底层做的两件事：
+
+1. **Pi（`apply.py` + `extension/pi-turbo`）**：把 392 个重复技能描述（197KB）精选为 33 个核心/路由技能（保留 workbench 的 `verification-ledger`、`knowledge-retrieval` 等），系统提示 236,810 → **57,683 字符（−75.6%）**；用原生扩展注入紧凑执行协议（并行/批处理、验证纪律、停滞换策略）与工具结果 nudges。
+2. **Codex（`apply_codex.py` + `codex/protocol.md`）**：注入同一套执行协议（写入 `purge-instructions.md` 的副本并保留原文），只移除与 workbench 无关的噪声（`node_repl`、OpenAI 插件/市场表），**默认保留 workbench 的 `purge*` MCP 与 `AGENTS.md` 编排块**；`--trim-agents` / `--keep-mcp` 可调。详见 [docs/codex-optimization.md](docs/codex-optimization.md)。
 
 ---
 
@@ -125,7 +130,7 @@ Pi 还可以通过 `defaultTools: ["+grep", "+find", "+ls"]` 启用内置的 gre
 
 结论：两边正确率打平，Pi 用时约为 Codex 的 1/5.1，提示词/输出 tokens 约为 Codex 的 1/2.3、1/3.2；差异主要来自 Pi 的并行批处理（Codex 每轮一条命令串行）和更小的系统提示。
 
-**Codex after（`python apply_codex.py` 应用 codex-turbo 后同任务重跑）**：27/27 仍全对；总耗时 183.9s → **140.6s（−23.5%）**；命令 13 → 11 次；输入 tokens 315,819 → 300,104（cached 91.0%）；极简 prompt 首轮输入 17,557 → **12,636（−28%，已小于 Pi 的 15,846）**。仍慢于 Pi（35.7s）的原因是 Codex 依旧逐条发命令（未触发同轮并行）且 reasoning 输出更多。
+**Codex after（`python apply_codex.py`，workbench 兼容配置：保留 purge 规则、`purge*` MCP 与 AGENTS 编排块，只删无关插件/node_repl 噪声）**：27/27 仍全对；总耗时 183.9s → **151.4s（−17.7%）**；命令 13 → 11 次；提示词 396,932 tokens（cached 85.3%）、输出 18,409；首轮输入 18,126（协议 +1k，与删掉的插件噪声基本抵消）。仍慢于 Pi（35.3s）的主因是 Codex 逐条发命令（未触发同轮并行）。参考：若用 `--trim-agents` 并移除全部 MCP（会裁掉 workbench 编排块），首轮输入可降到 12,636（−28%）、基准 140.6s，不推荐与 workbench 同用。
 
 **高难度 CTF PK（45 分钟，方向不同，详见 [`benchmark/ctf-pk-2026-12-21.md`](benchmark/ctf-pk-2026-12-21.md)）**：Pi 做 crypto 方向（Weil 配对 d5 / RSA_revenge d4 / 四元数共轭 d3），Codex 做 reverse 方向（CrackMe d4 / Dancing Keys d4 / Not Symmetric d5），平台提交验旗：
 
@@ -179,10 +184,10 @@ python benchmark/analyze_pi.py --jsonl <session.jsonl>   # 统计一次 Pi 会�
 pi-turbo/
 ├── apply.py                          # Pi 安装/卸载（stdlib only）
 ├── extension/pi-turbo/index.js       # Pi 扩展：执行协议 + 工具结果 nudges
-├── apply_codex.py                    # Codex CLI 安装/卸载（协议注入 + 精简 AGENTS.md/MCP）
+├── apply_codex.py                    # Codex CLI 安装/卸载（协议注入 + 只删非 workbench 噪声，保留 purge* MCP）
 ├── codex/protocol.md                 # codex-turbo 执行协议正文
 ├── tests/extension.test.mjs          # Pi 扩展 node 单测（13 个）
-├── tests/test_apply_codex.py         # codex-turbo 安装脚本测试（28 项检查）
+├── tests/test_apply_codex.py         # codex-turbo 安装脚本测试（31 项检查）
 ├── benchmark/measure_prompt.py       # 系统提示词分段测量
 ├── benchmark/analyze_pi.py           # Pi 会话统计
 ├── benchmark/contest-2026-12-21.md   # 6 项全能竞赛：Pi vs Hermes
@@ -190,6 +195,7 @@ pi-turbo/
 ├── benchmark/ctf-pk-2026-12-21.md    # 高难度 CTF PK（45 分钟，方向不同）
 ├── benchmark/analyze_codex.py        # codex exec --json 事件流统计
 ├── docs/hermes-execution-port.md     # 从 Hermes 移植的执行纪律对照
+├── docs/architecture.md              # 定位与分层：workbench 核心 vs pi-turbo 底层，兼容边界
 ├── docs/workbench-extraction.md      # 从 keeygeen-workbench 提取的验证/知识纪律对照
 ├── docs/codex-optimization.md        # codex-turbo：Codex CLI 优化说明与实测
 ├── LICENSE
@@ -198,8 +204,9 @@ pi-turbo/
 
 ## 设计原则与限制
 
-- 不改模型、不改 API、不代理流量；只用 Pi 官方支持的扩展事件、settings 与 skill 目录机制。
-- 所有改动可逆：`apply.py --uninstall` 恢复。
+- **不破坏 workbench**：Pi 侧不动 `purge-system-prompt.js`、`AGENTS.md`、`mcp.json`；Codex 侧不动 `purge-instructions.md` 原文、保留 `purge*` MCP 与 `AGENTS.md` 编排块。
+- 不改模型、不改 API、不代理流量；只用 Pi 官方支持的扩展事件、settings、skill 目录机制与 Codex 配置字段。
+- 所有改动可逆：`apply.py --uninstall` / `apply_codex.py --uninstall` 恢复。
 - 提示是“软预算”：`tool_result` 只在结果尾部追加几十 token 的提醒；要硬拦截重复调用可设 `strictDuplicateBlock: true`。
 - 扩展只对后续新会话生效（`/reload` 可热加载扩展，但 system prompt section 改动需要新会话）。
 - 单次运行方差较大（同一任务前后差几秒到几十秒），上述数字为单次测量，建议多次取平均。

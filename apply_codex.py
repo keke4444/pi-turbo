@@ -4,13 +4,15 @@
 What it does (all reversible with --uninstall):
   1. Builds codex-turbo-instructions.md = original purge/model instructions + codex protocol,
      and points config.toml `model_instructions_file` at it.
-  2. Trims prompt bloat from config.toml: removes [mcp_servers.*], [plugins.*], [marketplaces.*]
-     tool/provider tables (use --keep-mcp to keep them) and strips the managed
-     purge-orchestration block from ~/.codex/AGENTS.md (use --keep-agents to keep it).
+  2. Trims prompt bloat from config.toml without touching keeygeen-workbench:
+     removes [plugins.*], [marketplaces.*] and NON-workbench [mcp_servers.*] tables
+     (workbench servers whose name starts with "purge" are kept; --keep-mcp keeps all).
+     The workbench orchestration block in ~/.codex/AGENTS.md is kept by default;
+     --trim-agents opts into stripping it.
   3. Writes backups + codex-turbo-state.json; --uninstall restores everything.
 
 Usage:
-  python apply_codex.py [--dry-run] [--codex-home PATH] [--keep-mcp] [--keep-agents]
+  python apply_codex.py [--dry-run] [--codex-home PATH] [--keep-mcp] [--trim-agents]
   python apply_codex.py --uninstall [--codex-home PATH]
 """
 from __future__ import annotations
@@ -34,8 +36,11 @@ AGENTS_BLOCK_RE = re.compile(
     r"\n?<!--\s*purge-orchestration:begin\s*-->.*?<!--\s*purge-orchestration:end\s*-->\n?",
     re.S,
 )
-DROP_TABLE_RE = re.compile(r"^\[\s*(mcp_servers|plugins|marketplaces)(\..*)?\s*\]\s*$")
+PLUGIN_TABLE_RE = re.compile(r"^\[\s*(plugins|marketplaces)(\..*)?\s*\]\s*$")
+MCP_TABLE_RE = re.compile(r"^\[\s*mcp_servers\.([^\].]+?)(?:\..*)?\s*\]\s*$")
 ANY_TABLE_RE = re.compile(r"^\s*\[")
+# keeygeen-workbench MCP servers: keep them by default (the workbench is the core project).
+WORKBENCH_MCP_PREFIX = "purge"
 
 
 def info(msg: str) -> None:
@@ -73,17 +78,47 @@ def read_text(path: Path) -> str:
         return ""
 
 
+def _is_workbench_mcp(header: str) -> bool:
+    m = MCP_TABLE_RE.match(header)
+    if not m:
+        return False
+    name = m.group(1).strip().strip('"').strip("'")
+    return name.lower().startswith(WORKBENCH_MCP_PREFIX)
+
+
 def strip_mcp_plugins(cfg_text: str) -> str:
-    """Remove TOML tables whose header starts with mcp_servers / plugins / marketplaces."""
+    """Drop plugins/marketplaces tables and non-workbench mcp_servers tables.
+
+    Workbench MCP servers (names starting with "purge", e.g. purge, purge-orchestration)
+    are preserved so keeygeen-workbench keeps working.
+    """
     out, skipping = [], False
     for line in cfg_text.splitlines(keepends=True):
         if ANY_TABLE_RE.match(line):
-            skipping = bool(DROP_TABLE_RE.match(line.strip()))
+            hdr = line.strip()
+            if MCP_TABLE_RE.match(hdr):
+                skipping = not _is_workbench_mcp(hdr)
+            else:
+                skipping = bool(PLUGIN_TABLE_RE.match(hdr))
         if not skipping:
             out.append(line)
     text = "".join(out)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text
+
+
+def count_removed_tables(cfg_text: str) -> int:
+    n = 0
+    for line in cfg_text.splitlines():
+        hdr = line.strip()
+        if not ANY_TABLE_RE.match(line):
+            continue
+        if MCP_TABLE_RE.match(hdr):
+            if not _is_workbench_mcp(hdr):
+                n += 1
+        elif PLUGIN_TABLE_RE.match(hdr):
+            n += 1
+    return n
 
 
 def set_model_instructions(cfg_text: str, path_str: str) -> str:
@@ -108,7 +143,7 @@ def strip_agents_block(text: str) -> str:
     return cleaned + "\n" if cleaned else ""
 
 
-def apply(codex_home: Path, dry_run: bool, keep_mcp: bool, keep_agents: bool) -> int:
+def apply(codex_home: Path, dry_run: bool, keep_mcp: bool, trim_agents: bool) -> int:
     config_path = codex_home / "config.toml"
     agents_path = codex_home / "AGENTS.md"
     state_path = codex_home / STATE_FILE
@@ -141,17 +176,17 @@ def apply(codex_home: Path, dry_run: bool, keep_mcp: bool, keep_agents: bool) ->
     if not keep_mcp:
         new_cfg = strip_mcp_plugins(new_cfg)
     new_cfg = set_model_instructions(new_cfg, str(codex_home / INSTR_FILE))
-    new_agents = agents if keep_agents else strip_agents_block(agents)
+    new_agents = strip_agents_block(agents) if trim_agents else agents
 
     if dry_run:
-        removed_tables = len(re.findall(r"(?m)^\s*\[\s*(mcp_servers|plugins|marketplaces)(\..*)?\s*\]\s*$", cfg))
+        removed_tables = count_removed_tables(cfg)
         info(f"codex home: {codex_home}")
         info(f"would write {codex_home / PROTO_FILE} ({len(protocol)} chars)")
         info(f"would write {codex_home / INSTR_FILE} ({len(combined)} chars; base={base_instr_path or 'none'})")
         info(f"would point model_instructions_file -> {codex_home / INSTR_FILE}")
         if not keep_mcp:
-            info(f"would remove {removed_tables} mcp_servers/plugins/marketplaces tables from config.toml")
-        if not keep_agents and agents:
+            info(f"would remove {removed_tables} non-workbench mcp_servers/plugins/marketplaces tables (workbench purge* MCP kept)")
+        if trim_agents and agents:
             info(f"would strip purge-orchestration block from AGENTS.md ({len(agents)} -> {len(new_agents)} chars)")
         return 0
 
@@ -163,7 +198,7 @@ def apply(codex_home: Path, dry_run: bool, keep_mcp: bool, keep_agents: bool) ->
     (codex_home / PROTO_FILE).write_text(protocol, encoding="utf-8")
     (codex_home / INSTR_FILE).write_text(combined, encoding="utf-8")
     config_path.write_text(new_cfg, encoding="utf-8")
-    if agents_path.is_file() or not keep_agents:
+    if agents_path.is_file() or agents:
         agents_path.write_text(new_agents, encoding="utf-8")
 
     state = {
@@ -172,7 +207,7 @@ def apply(codex_home: Path, dry_run: bool, keep_mcp: bool, keep_agents: bool) ->
         "orig_agents": agents if agents_path.is_file() else None,
         "base_instructions_file": base_instr_path,
         "keep_mcp": keep_mcp,
-        "keep_agents": keep_agents,
+        "trim_agents": trim_agents,
         "backup_suffix": backup_suffix,
     }
     save_json(state_path, state)
@@ -180,8 +215,8 @@ def apply(codex_home: Path, dry_run: bool, keep_mcp: bool, keep_agents: bool) ->
     info(f"instructions: {codex_home / INSTR_FILE} ({len(combined)} chars; base={base_instr_path or 'none'})")
     info("config.toml: model_instructions_file -> " + str(codex_home / INSTR_FILE))
     if not keep_mcp:
-        info("config.toml: removed mcp_servers/plugins/marketplaces tables")
-    if not keep_agents and agents:
+        info("config.toml: removed non-workbench mcp_servers/plugins/marketplaces tables (workbench purge* MCP kept)")
+    if trim_agents and agents:
         info(f"AGENTS.md: {len(agents)} -> {len(new_agents)} chars")
     info("done. New codex sessions use the trimmed prompt + codex-turbo protocol.")
     info("verify:  codex exec --json ... 'Reply OK'  (compare input_tokens)")
@@ -217,14 +252,14 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="codex-turbo installer for Codex CLI")
     ap.add_argument("--codex-home", help="Codex home dir (default: %CODEX_HOME% or ~/.codex)")
     ap.add_argument("--dry-run", action="store_true", help="print plan without writing")
-    ap.add_argument("--keep-mcp", action="store_true", help="keep mcp_servers/plugins/marketplaces tables in config.toml")
-    ap.add_argument("--keep-agents", action="store_true", help="keep AGENTS.md unchanged")
+    ap.add_argument("--keep-mcp", action="store_true", help="keep ALL mcp_servers/plugins/marketplaces tables in config.toml")
+    ap.add_argument("--trim-agents", action="store_true", help="opt-in: strip the workbench purge-orchestration block from AGENTS.md")
     ap.add_argument("--uninstall", action="store_true", help="restore backups and remove codex-turbo files")
     args = ap.parse_args(argv)
     home = find_codex_home(args.codex_home)
     if args.uninstall:
         return uninstall(home, args.dry_run)
-    return apply(home, args.dry_run, args.keep_mcp, args.keep_agents)
+    return apply(home, args.dry_run, args.keep_mcp, args.trim_agents)
 
 
 if __name__ == "__main__":

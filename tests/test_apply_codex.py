@@ -38,6 +38,12 @@ def make_home(tmp: Path) -> Path:
         'base_url = "https://opencode.ai/zen/go/v1"\n'
         "\n[mcp_servers.node_repl]\n"
         'command = "node.exe"\n'
+        "\n[mcp_servers.purge]\n"
+        'command = "node.exe"\n'
+        "\n[mcp_servers.purge.env]\n"
+        'PURGE_MCP_RULES = "unrestricted-native"\n'
+        "\n[mcp_servers.purge-orchestration]\n"
+        'command = "node.exe"\n'
         "\n[plugins.\"documents@openai-primary-runtime\"]\n"
         "enabled = true\n"
         "\n[marketplaces.openai-primary-runtime]\n"
@@ -74,13 +80,15 @@ with tempfile.TemporaryDirectory() as td:
     check("combined instructions add protocol", "## Execution Protocol (codex-turbo)" in instr)
     cfg2 = (home / "config.toml").read_text(encoding="utf-8")
     check("model_instructions_file repointed", f"{home.as_posix()}/codex-turbo-instructions.md" in cfg2)
-    check("mcp_servers removed", "[mcp_servers" not in cfg2)
+    check("non-workbench mcp_servers removed", "[mcp_servers.node_repl]" not in cfg2)
+    check("workbench purge MCP kept", "[mcp_servers.purge]" in cfg2 and "[mcp_servers.purge.env]" in cfg2)
+    check("workbench purge-orchestration MCP kept", "[mcp_servers.purge-orchestration]" in cfg2)
     check("plugins removed", "[plugins" not in cfg2)
     check("marketplaces removed", "[marketplaces" not in cfg2)
     check("provider table kept", "[model_providers.custom]" in cfg2)
     check("windows table kept", "[windows]" in cfg2)
     agents2 = (home / "AGENTS.md").read_text(encoding="utf-8")
-    check("agents orchestration block removed", "purge-orchestration" not in agents2 and "long text" not in agents2)
+    check("workbench AGENTS block kept by default", "purge-orchestration" in agents2 and "long text" in agents2)
     check("agents custom line kept", "keep this line" in agents2)
     check("protocol file written", (home / mod.PROTO_FILE).is_file())
     check("state file written", (home / mod.STATE_FILE).is_file())
@@ -104,10 +112,11 @@ with tempfile.TemporaryDirectory() as td:
 
 with tempfile.TemporaryDirectory() as td:
     home = make_home(Path(td))
-    rc = mod.main(["--codex-home", str(home), "--keep-mcp", "--keep-agents"])
+    rc = mod.main(["--codex-home", str(home), "--keep-mcp", "--trim-agents"])
     cfg2 = (home / "config.toml").read_text(encoding="utf-8")
-    check("--keep-mcp keeps mcp_servers", "[mcp_servers.node_repl]" in cfg2)
+    check("--keep-mcp keeps all mcp_servers", "[mcp_servers.node_repl]" in cfg2 and "[mcp_servers.purge]" in cfg2)
     check("--keep-mcp keeps plugins", "[plugins." in cfg2)
-    check("--keep-agents keeps block", "purge-orchestration" in (home / "AGENTS.md").read_text(encoding="utf-8"))
+    check("--trim-agents strips workbench block", "purge-orchestration" not in (home / "AGENTS.md").read_text(encoding="utf-8"))
+    check("--trim-agents keeps custom line", "keep this line" in (home / "AGENTS.md").read_text(encoding="utf-8"))
 
 print(f"\n{passed} checks passed")
